@@ -4,6 +4,7 @@ import com.id6assistant.wazedispatcher.data.WazeAlert
 import com.id6assistant.wazedispatcher.data.WazeModSnapshot
 import com.id6assistant.wazedispatcher.data.WazeSourceStatus
 import com.id6assistant.wazedispatcher.service.DispatcherUiState
+import com.id6assistant.wazedispatcher.service.TelemetrySourceMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,11 +36,41 @@ class CarHudUiModelTest {
     }
 
     @Test
-    fun activeConnectedStateFormatsSignsSpeedAndTopThreeAlerts() {
+    fun connectedLiveWithoutSnapshotWarnsWazeNotRunning() {
         val state = DispatcherUiState(
             running = true,
+            sourceMode = TelemetrySourceMode.LIVE_AIDL,
             sourceStatus = WazeSourceStatus.CONNECTED,
+            lastSnapshotAtMs = 0L,
+        )
+
+        val model = CarHudUiModel.from(state)
+        assertEquals(CarHudMode.WAZE_NOT_RUNNING, model.mode)
+        assertEquals("WazeMod chưa chạy nền", model.warningTitle)
+    }
+
+    @Test
+    fun disconnectedLiveServiceWarnsWazeNotRunning() {
+        val state = DispatcherUiState(
+            running = true,
+            sourceMode = TelemetrySourceMode.LIVE_AIDL,
+            sourceStatus = WazeSourceStatus.DISCONNECTED,
+            lastSnapshotAtMs = 10_000L,
+        )
+
+        val model = CarHudUiModel.from(state)
+        assertEquals(CarHudMode.WAZE_NOT_RUNNING, model.mode)
+    }
+
+    @Test
+    fun activeConnectedStateRemainsActiveWhileStationary() {
+        val state = DispatcherUiState(
+            running = true,
+            sourceMode = TelemetrySourceMode.LIVE_AIDL,
+            sourceStatus = WazeSourceStatus.CONNECTED,
+            lastSnapshotAtMs = 10_000L,
             snapshot = WazeModSnapshot(
+                timestamp = 10_000L,
                 speed = 92,
                 speedLimit = 80,
                 speedMin = 50,

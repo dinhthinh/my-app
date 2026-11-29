@@ -13,9 +13,20 @@
       "problemMatcher": []
     },
     {
-      "label": "start android auto",
+      "label": "start android auto (wide)",
       "type": "shell",
-      "command": "DHU=\"${ANDROID_HOME:-$HOME/Library/Android/sdk}/extras/google/auto/desktop-head-unit\"; if [ ! -x \"$DHU\" ]; then echo 'Desktop Head Unit chua duoc cai. Chay task \"install android auto dhu\" truoc.'; exit 1; fi; adb forward tcp:5277 tcp:5277 && \"$DHU\"",
+      "command": "DHU_DIR=\"${ANDROID_HOME:-$HOME/Library/Android/sdk}/extras/google/auto\"; DHU=\"$DHU_DIR/desktop-head-unit\"; if [ ! -x \"$DHU\" ]; then echo 'Desktop Head Unit chua duoc cai. Chay task \"install android auto dhu\" truoc.'; exit 1; fi; adb forward tcp:5277 tcp:5277 && \"$DHU\" -c \"$DHU_DIR/config/default_wide.ini\"",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "start android auto (VF8)",
+      "type": "shell",
+      "command": "DHU_DIR=\"${ANDROID_HOME:-$HOME/Library/Android/sdk}/extras/google/auto\"; DHU=\"$DHU_DIR/desktop-head-unit\"; if [ ! -x \"$DHU\" ]; then echo 'Desktop Head Unit chua duoc cai. Chay task \"install android auto dhu\" truoc.'; exit 1; fi; adb forward tcp:5277 tcp:5277 && \"$DHU\" -c \"${workspaceFolder}/.vscode/dhu-vf8.ini\"",
       "isBackground": true,
       "presentation": {
         "reveal": "always",

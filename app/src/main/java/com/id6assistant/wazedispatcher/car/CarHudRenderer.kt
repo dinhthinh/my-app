@@ -11,6 +11,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import com.id6assistant.wazedispatcher.data.AlertCategory
 import com.id6assistant.wazedispatcher.data.WazeSourceStatus
 import kotlin.math.cos
 import kotlin.math.min
@@ -41,7 +42,8 @@ class CarHudRenderer {
     }
 
     fun draw(canvas: Canvas, visibleArea: Rect?, model: CarHudUiModel) {
-        val area = if (visibleArea != null && !visibleArea.isEmpty) {
+        val fullArea = Rect(0, 0, canvas.width, canvas.height)
+        val clampedArea = if (visibleArea != null && !visibleArea.isEmpty) {
             Rect(
                 visibleArea.left.coerceIn(0, canvas.width),
                 visibleArea.top.coerceIn(0, canvas.height),
@@ -49,32 +51,60 @@ class CarHudRenderer {
                 visibleArea.bottom.coerceIn(0, canvas.height),
             )
         } else {
-            Rect(0, 0, canvas.width, canvas.height)
+            fullArea
         }
+        // Fallback to full canvas if visibleArea is stale/collapsed during panel switch animation
+        val area = if (clampedArea.width() >= 60 && clampedArea.height() >= 60) {
+            clampedArea
+        } else {
+            fullArea
+        }
+
         canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), bgPaint)
+        if (area.width() < 40 || area.height() < 40) return
 
-        if (area.width() < 60 || area.height() < 60) return
-
-        val pad = min(area.width(), area.height()) * 0.045f
+        val isCompactWidth = area.width() < 560
+        val pad = min(area.width(), area.height()) * 0.04f
         val left = area.left + pad
-        val top = area.top + pad
-        val contentW = (area.width() - pad * 2f).coerceAtLeast(80f)
-        val contentH = (area.height() - pad * 2f).coerceAtLeast(80f)
+        val contentW = (area.width() - pad * 2f).coerceAtLeast(60f)
 
-        drawHeader(canvas, left, top, contentW, model)
+        // When ActionStrip is shown at top-right, Android Auto pushes visibleArea.top down.
+        // Place the RoadCast ID6 header in that top band on the same row as Connect/Disconnect,
+        // reserving right-side space so header text never overlaps the ActionStrip button.
+        val hasTopActionStripBand = area.top >= 48 && !isCompactWidth
+        val headerHeight = if (isCompactWidth) 48f else 52f
+        val headerTop = if (hasTopActionStripBand) {
+            ((area.top - headerHeight) / 2f).coerceAtLeast(pad * 0.6f)
+        } else {
+            area.top + pad
+        }
+        val headerMaxW = if (hasTopActionStripBand) {
+            (contentW - 250f).coerceAtLeast(140f)
+        } else {
+            contentW
+        }
 
-        val bodyTop = top + 56f
-        val bodyH = (contentH - 56f).coerceAtLeast(48f)
+        drawHeader(canvas, left, headerTop, headerMaxW, isCompactWidth, model)
+
+        val bodyTop = if (hasTopActionStripBand) {
+            maxOf(area.top.toFloat() + 6f, headerTop + headerHeight + 8f)
+        } else {
+            headerTop + headerHeight + 8f
+        }
+        val bodyBottom = area.bottom - pad
+        val bodyH = (bodyBottom - bodyTop).coerceAtLeast(48f)
 
         when (model.mode) {
-            CarHudMode.PERMISSION_REQUIRED -> drawBanner(
+            CarHudMode.PERMISSION_REQUIRED,
+            CarHudMode.WAZE_NOT_RUNNING,
+            -> drawBanner(
                 canvas = canvas,
                 left = left,
                 top = bodyTop,
                 width = contentW,
                 height = bodyH,
-                title = "Cần cấp quyền truy cập WazeMod V14+",
-                subtitle = "Vui lòng mở RoadCast ID6 trên điện thoại để xác nhận quyền.",
+                title = model.warningTitle ?: "WazeMod chưa chạy nền",
+                subtitle = if (isCompactWidth) null else model.warningSubtitle,
                 titleColor = COLOR_AMBER,
                 borderPaint = warnBorderPaint,
             )
@@ -84,33 +114,42 @@ class CarHudRenderer {
                 top = bodyTop,
                 width = contentW,
                 height = bodyH,
-                title = "Chưa kết nối WazeMod",
-                subtitle = "Mở toàn màn hình và bấm \"Connect WazeMod\" ở góc trên phải (hoặc bấm Play trên điện thoại).",
+                title = model.warningTitle ?: "Chưa kết nối WazeMod",
+                subtitle = if (isCompactWidth) null else model.warningSubtitle,
                 titleColor = COLOR_TEXT_PRIMARY,
                 borderPaint = cardBorderPaint,
             )
-            CarHudMode.ACTIVE_HUD -> drawActiveHud(canvas, left, bodyTop, contentW, bodyH, model)
+            CarHudMode.ACTIVE_HUD -> drawActiveHud(canvas, left, bodyTop, contentW, bodyH, isCompactWidth, model)
         }
     }
 
-    private fun drawHeader(canvas: Canvas, left: Float, top: Float, maxW: Float, model: CarHudUiModel) {
+    private fun drawHeader(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        maxW: Float,
+        isCompactWidth: Boolean,
+        model: CarHudUiModel,
+    ): Float {
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = 24f
+        textPaint.textSize = if (isCompactWidth) 20f else 24f
         textPaint.color = COLOR_TEXT_PRIMARY
-        canvas.drawText("RoadCast ID6", left, top + 22f, textPaint)
+        canvas.drawText("RoadCast ID6", left, top + if (isCompactWidth) 18f else 22f, textPaint)
 
         val statusPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 15f
-            color = when (model.sourceStatus) {
-                WazeSourceStatus.CONNECTED -> COLOR_GREEN
-                WazeSourceStatus.PERMISSION_REQUIRED, WazeSourceStatus.REVOKED -> COLOR_AMBER
-                else -> COLOR_TEXT_MUTED
+            textSize = if (isCompactWidth) 13f else 15f
+            color = when (model.mode) {
+                CarHudMode.ACTIVE_HUD -> COLOR_GREEN
+                CarHudMode.PERMISSION_REQUIRED, CarHudMode.WAZE_NOT_RUNNING -> COLOR_AMBER
+                CarHudMode.IDLE_DISCONNECTED -> COLOR_TEXT_MUTED
             }
         }
-        val ellipsized = TextUtils.ellipsize(model.targetLabel, statusPaint, maxW, TextUtils.TruncateAt.END)
-        canvas.drawText(ellipsized, 0, ellipsized.length, left, top + 44f, statusPaint)
+        val statusText = if (isCompactWidth) model.compactStatusLabel else model.targetLabel
+        val ellipsized = TextUtils.ellipsize(statusText, statusPaint, maxW, TextUtils.TruncateAt.END)
+        canvas.drawText(ellipsized, 0, ellipsized.length, left, top + if (isCompactWidth) 38f else 44f, statusPaint)
+        return if (isCompactWidth) 48f else 56f
     }
 
     private fun drawBanner(
@@ -120,7 +159,7 @@ class CarHudRenderer {
         width: Float,
         height: Float,
         title: String,
-        subtitle: String,
+        subtitle: String?,
         titleColor: Int,
         borderPaint: Paint,
     ) {
@@ -128,41 +167,47 @@ class CarHudRenderer {
         canvas.drawRoundRect(rect, 20f, 20f, cardPaint)
         canvas.drawRoundRect(rect, 20f, 20f, borderPaint)
 
-        val innerW = (width - 40f).toInt().coerceAtLeast(80)
+        val innerW = (width - 32f).toInt().coerceAtLeast(60)
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 22f
+            textSize = if (width < 320f) 18f else 22f
             color = titleColor
         }
-        val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.DEFAULT
-            textSize = 16f
-            color = COLOR_TEXT_SECONDARY
-        }
-
         val titleLayout = StaticLayout.Builder
             .obtain(title, 0, title.length, titlePaint, innerW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(2)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
-        val subtitleLayout = StaticLayout.Builder
-            .obtain(subtitle, 0, subtitle.length, subtitlePaint, innerW)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(3)
             .setEllipsize(TextUtils.TruncateAt.END)
             .build()
 
-        val gap = 12f
-        val totalH = titleLayout.height + gap + subtitleLayout.height
+        val subtitleLayout = if (!subtitle.isNullOrBlank()) {
+            val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.DEFAULT
+                textSize = 16f
+                color = COLOR_TEXT_SECONDARY
+            }
+            StaticLayout.Builder
+                .obtain(subtitle, 0, subtitle.length, subtitlePaint, innerW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(3)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+        } else {
+            null
+        }
+
+        val gap = if (subtitleLayout != null) 12f else 0f
+        val totalH = titleLayout.height + gap + (subtitleLayout?.height ?: 0)
         val startY = rect.centerY() - totalH / 2f
         val textLeft = rect.left + (width - innerW) / 2f
 
         canvas.save()
         canvas.translate(textLeft, startY)
         titleLayout.draw(canvas)
-        canvas.translate(0f, titleLayout.height + gap)
-        subtitleLayout.draw(canvas)
+        if (subtitleLayout != null) {
+            canvas.translate(0f, titleLayout.height + gap)
+            subtitleLayout.draw(canvas)
+        }
         canvas.restore()
     }
 
@@ -172,22 +217,110 @@ class CarHudRenderer {
         top: Float,
         width: Float,
         height: Float,
+        isCompactWidth: Boolean,
         model: CarHudUiModel,
     ) {
-        if (model.avgZone && height >= 190f) {
-            val gap = 14f
-            val avgH = 74f
-            val signsRect = RectF(left, top, left + width, top + height - avgH - gap)
-            drawCard(canvas, signsRect)
-            drawSignsGrid(canvas, signsRect, model)
-
-            val avgRect = RectF(left, signsRect.bottom + gap, left + width, top + height)
-            drawCard(canvas, avgRect)
-            drawAvgZoneCard(canvas, avgRect, model)
-        } else {
+        if (isCompactWidth) {
+            // Narrow right panel: hide alerts & avgZone text cards, show only traffic signs
             val signsRect = RectF(left, top, left + width, top + height)
             drawCard(canvas, signsRect)
             drawSignsGrid(canvas, signsRect, model)
+            return
+        }
+
+        // Wide panel (main left or full screen): traffic signs (+ optional avgZone) on left, alerts on right
+        val gap = 16f
+        val leftW = width * 0.54f
+        val rightX = left + leftW + gap
+        val rightW = (width - leftW - gap).coerceAtLeast(180f)
+
+        if (model.avgZone && height >= 200f) {
+            val avgH = 74f
+            val signsRect = RectF(left, top, left + leftW, top + height - avgH - gap)
+            drawCard(canvas, signsRect)
+            drawSignsGrid(canvas, signsRect, model)
+
+            val avgRect = RectF(left, signsRect.bottom + gap, left + leftW, top + height)
+            drawCard(canvas, avgRect)
+            drawAvgZoneCard(canvas, avgRect, model)
+        } else {
+            val signsRect = RectF(left, top, left + leftW, top + height)
+            drawCard(canvas, signsRect)
+            drawSignsGrid(canvas, signsRect, model)
+        }
+
+        val alertsRect = RectF(rightX, top, rightX + rightW, top + height)
+        drawCard(canvas, alertsRect)
+        drawAlertsCard(canvas, alertsRect, model)
+    }
+
+    private fun drawAlertsCard(canvas: Canvas, rect: RectF, model: CarHudUiModel) {
+        val innerPad = 18f
+        val titleMaxW = (rect.width() - innerPad * 2f).coerceAtLeast(80f)
+        val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 18f
+            color = COLOR_TEXT_PRIMARY
+        }
+        val titleText = TextUtils.ellipsize(
+            "Cảnh báo WazeMod (${model.totalAlertsCount})",
+            headerPaint,
+            titleMaxW,
+            TextUtils.TruncateAt.END,
+        )
+        canvas.drawText(titleText, 0, titleText.length, rect.left + innerPad, rect.top + 32f, headerPaint)
+
+        if (model.alerts.isEmpty()) {
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.typeface = Typeface.DEFAULT
+            textPaint.textSize = 16f
+            textPaint.color = COLOR_TEXT_DIM
+            canvas.drawText("Không có cảnh báo phía trước.", rect.left + innerPad, rect.top + 68f, textPaint)
+            return
+        }
+
+        val rowGap = 14f
+        val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT
+            textSize = 16f
+            color = COLOR_TEXT_LIGHT
+        }
+        var rowTop = rect.top + 52f
+        val maxBottom = rect.bottom - innerPad
+
+        for (item in model.alerts) {
+            if (rowTop + 30f > maxBottom) break
+
+            val badgeRect = RectF(rect.left + innerPad, rowTop, rect.left + innerPad + 64f, rowTop + 30f)
+            fillPaint.color = badgeColor(item.category)
+            canvas.drawRoundRect(badgeRect, 8f, 8f, fillPaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.textSize = 13f
+            textPaint.color = Color.WHITE
+            canvas.drawText(item.badge, badgeRect.centerX(), badgeRect.centerY() + 5f, textPaint)
+
+            val textLeft = badgeRect.right + 12f
+            val textMaxW = (rect.right - innerPad - textLeft).toInt().coerceAtLeast(60)
+            val layout = StaticLayout.Builder
+                .obtain(item.detail, 0, item.detail.length, detailPaint, textMaxW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(2)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+
+            val textTop = if (layout.lineCount == 1) {
+                badgeRect.centerY() - layout.height / 2f
+            } else {
+                rowTop
+            }
+            canvas.save()
+            canvas.translate(textLeft, textTop)
+            layout.draw(canvas)
+            canvas.restore()
+
+            rowTop += maxOf(30f, layout.height.toFloat()) + rowGap
         }
     }
 
@@ -453,18 +586,33 @@ class CarHudRenderer {
         canvas.drawPath(path, strokePaint)
     }
 
+    private fun badgeColor(category: AlertCategory): Int = when (category) {
+        AlertCategory.CAMERA -> COLOR_SIGN_RED
+        AlertCategory.POLICE -> COLOR_BLUE
+        AlertCategory.TRAFFIC -> COLOR_AMBER_DARK
+        AlertCategory.RESTRICTION -> COLOR_PINK
+        AlertCategory.WEATHER -> COLOR_CYAN
+        else -> COLOR_SLATE
+    }
+
     private companion object {
         val COLOR_BG = Color.parseColor("#0F172A")
         val COLOR_CARD = Color.parseColor("#1E293B")
         val COLOR_TRACK = Color.parseColor("#334155")
         val COLOR_TEXT_PRIMARY = Color.parseColor("#F8FAFC")
+        val COLOR_TEXT_LIGHT = Color.parseColor("#E2E8F0")
         val COLOR_TEXT_SECONDARY = Color.parseColor("#CBD5E1")
         val COLOR_TEXT_MUTED = Color.parseColor("#94A3B8")
+        val COLOR_TEXT_DIM = Color.parseColor("#64748B")
         val COLOR_GREEN = Color.parseColor("#4ADE80")
         val COLOR_AMBER = Color.parseColor("#FBBF24")
         val COLOR_AMBER_DARK = Color.parseColor("#F59E0B")
         val COLOR_SIGN_RED = Color.parseColor("#EF4444")
         val COLOR_SIGN_BLUE = Color.parseColor("#2563EB")
         val COLOR_SIGN_INK = Color.parseColor("#0F172A")
+        val COLOR_BLUE = Color.parseColor("#3B82F6")
+        val COLOR_PINK = Color.parseColor("#EC4899")
+        val COLOR_CYAN = Color.parseColor("#06B6D4")
+        val COLOR_SLATE = Color.parseColor("#64748B")
     }
 }

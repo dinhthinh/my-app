@@ -24,6 +24,7 @@ data class DispatcherUiState(
     val targetHost: String = "10.0.2.2",
     val targetPort: Int = 9090,
     val snapshot: WazeModSnapshot = WazeModSnapshot(),
+    val lastSnapshotAtMs: Long = 0L,
     val mockConfig: MockScenarioConfig = MockScenarioConfig(),
     val mockSimulator: MockSimulatorState = MockSimulatorState(),
     val packetLogs: List<PacketLogEntry> = emptyList(),
@@ -77,8 +78,22 @@ object DispatcherRepository {
         _state.update { it.copy(sourceStatus = status, statusMessage = message) }
     }
 
-    fun updateSnapshot(snapshot: WazeModSnapshot) {
-        _state.update { it.copy(snapshot = snapshot) }
+    fun updateSnapshot(snapshot: WazeModSnapshot, receivedAtMs: Long = System.currentTimeMillis()) {
+        _state.update {
+            it.copy(
+                snapshot = snapshot,
+                lastSnapshotAtMs = receivedAtMs,
+            )
+        }
+    }
+
+    fun resetTelemetry() {
+        _state.update {
+            it.copy(
+                snapshot = WazeModSnapshot(),
+                lastSnapshotAtMs = 0L,
+            )
+        }
     }
 
     fun appendLogs(entries: List<PacketLogEntry>) {

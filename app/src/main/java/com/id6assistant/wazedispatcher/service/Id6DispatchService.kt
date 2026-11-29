@@ -79,6 +79,7 @@ class Id6DispatchService : Service() {
         val currentState = DispatcherRepository.state.value
         tcpDispatcher.host = currentState.targetHost
         tcpDispatcher.port = currentState.targetPort
+        DispatcherRepository.resetTelemetry()
         DispatcherRepository.setRunning(true)
 
         when (currentState.sourceMode) {

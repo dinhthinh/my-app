@@ -50,7 +50,12 @@ class WazeModAidlClient(
                     return
                 }
                 api = service
-                service.snapshot?.let { onSnapshot(WazeModBundleParser.parse(it)) }
+                service.snapshot?.let { raw ->
+                    val parsed = WazeModBundleParser.parse(raw)
+                    if (parsed.hasLiveTelemetry()) {
+                        onSnapshot(parsed)
+                    }
+                }
                 service.registerListener(listener)
                 onStatus(WazeSourceStatus.CONNECTED, name.packageName)
             } catch (_: SecurityException) {

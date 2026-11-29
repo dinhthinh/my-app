@@ -35,4 +35,14 @@ data class WazeModSnapshot(
     val avgRecommendedSpeed: Int = 0,
     val avgPercent: Int = 0,
     val alerts: List<WazeAlert> = emptyList(),
-)
+) {
+    fun hasLiveTelemetry(): Boolean =
+        timestamp > 0L ||
+            speedLimit > 0 ||
+            speedMin > 0 ||
+            speed > 0 ||
+            navigating ||
+            avgZone ||
+            alerts.isNotEmpty() ||
+            currentStreet.isNotBlank()
+}
