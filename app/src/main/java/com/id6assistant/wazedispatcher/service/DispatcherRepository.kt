@@ -1,5 +1,6 @@
 package com.id6assistant.wazedispatcher.service
 
+import com.id6assistant.wazedispatcher.car.CarWebSettings
 import com.id6assistant.wazedispatcher.data.MockScenarioConfig
 import com.id6assistant.wazedispatcher.data.MockSimulatorState
 import com.id6assistant.wazedispatcher.data.WazeAlert
@@ -23,6 +24,7 @@ data class DispatcherUiState(
     val statusMessage: String? = null,
     val targetHost: String = "10.0.2.2",
     val targetPort: Int = 9090,
+    val carWebUrl: String = CarWebSettings.DEFAULT_WEB_URL,
     val snapshot: WazeModSnapshot = WazeModSnapshot(),
     val lastSnapshotAtMs: Long = 0L,
     val mockConfig: MockScenarioConfig = MockScenarioConfig(),
@@ -44,6 +46,11 @@ object DispatcherRepository {
 
     fun setTarget(host: String, port: Int) {
         _state.update { it.copy(targetHost = host.trim(), targetPort = port) }
+    }
+
+    fun setCarWebUrl(url: String) {
+        val normalized = CarWebSettings.normalizeUrl(url)
+        _state.update { it.copy(carWebUrl = normalized) }
     }
 
     fun updateMockConfig(transform: (MockScenarioConfig) -> MockScenarioConfig) {

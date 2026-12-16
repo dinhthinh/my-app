@@ -59,7 +59,7 @@ fun DashboardScreen(
     state: DispatcherUiState,
     onToggleRunning: () -> Unit,
     onSelectMode: (TelemetrySourceMode) -> Unit,
-    onUpdateTarget: (String, Int) -> Unit,
+    onUpdateSettings: (host: String, port: Int, webUrl: String) -> Unit,
     onUpdateMockSimulator: (autoSendEligible: Boolean, (MockSimulatorState) -> MockSimulatorState) -> Unit,
     onSendSli: () -> Unit,
     onSendLane: () -> Unit,
@@ -75,7 +75,8 @@ fun DashboardScreen(
         SettingsSheet(
             currentHost = state.targetHost,
             currentPort = state.targetPort,
-            onSave = onUpdateTarget,
+            currentWebUrl = state.carWebUrl,
+            onSave = onUpdateSettings,
             onDismiss = { showSettings = false },
         )
     }

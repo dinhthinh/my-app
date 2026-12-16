@@ -1,22 +1,15 @@
 package com.id6assistant.wazedispatcher.car
 
-import android.app.Presentation
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import android.util.Log
-import android.view.Surface
 import android.view.View
-import androidx.car.app.AppManager
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
-import androidx.car.app.SurfaceCallback
-import androidx.car.app.SurfaceContainer
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.Template
@@ -31,72 +24,20 @@ import com.id6assistant.wazedispatcher.service.Id6DispatchService
 import com.id6assistant.wazedispatcher.service.TelemetrySourceMode
 import kotlinx.coroutines.launch
 
-class RoadCastCarScreen(carContext: CarContext) : Screen(carContext), DefaultLifecycleObserver {
+class RoadCastCarScreen(
+    carContext: CarContext,
+    private val surfaceHost: CarSurfaceHost,
+) : Screen(carContext), DefaultLifecycleObserver, CarSurfaceClient {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val renderer = CarHudRenderer()
 
-    private var activeSurface: Surface? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var presentation: Presentation? = null
     private var hudView: CarHudView? = null
-
     private var visibleArea: Rect? = null
-    private var previousVisibleArea: Rect? = null
-    private var lastVisibleAreaChangeMs: Long = 0L
     private var lastRunningState: Boolean? = null
     private var currentModel: CarHudUiModel = CarHudUiModel.from(DispatcherRepository.state.value)
 
-    private val surfaceCallback = object : SurfaceCallback {
-        override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
-            runOnMain {
-                Log.d(TAG, "onSurfaceAvailable ${surfaceContainer.width}x${surfaceContainer.height} dpi=${surfaceContainer.dpi}")
-                attachSurface(surfaceContainer)
-            }
-        }
-
-        override fun onVisibleAreaChanged(visibleArea: Rect) {
-            runOnMain {
-                val now = SystemClock.uptimeMillis()
-                val current = this@RoadCastCarScreen.visibleArea
-                val elapsed = now - lastVisibleAreaChangeMs
-                if (current != null &&
-                    visibleArea != current &&
-                    visibleArea == previousVisibleArea &&
-                    elapsed < STALE_BOUNCE_WINDOW_MS
-                ) {
-                    Log.d(TAG, "Ignoring stale bounce-back visibleArea $visibleArea (${elapsed}ms after $current)")
-                    return@runOnMain
-                }
-                if (visibleArea != current) {
-                    previousVisibleArea = current?.let { Rect(it) }
-                    lastVisibleAreaChangeMs = now
-                }
-                Log.d(TAG, "onVisibleAreaChanged $visibleArea")
-                this@RoadCastCarScreen.visibleArea = Rect(visibleArea)
-                hudView?.invalidate()
-            }
-        }
-
-        override fun onStableAreaChanged(stableArea: Rect) {
-            runOnMain {
-                Log.d(TAG, "onStableAreaChanged $stableArea")
-                hudView?.invalidate()
-            }
-        }
-
-        override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
-            runOnMain {
-                Log.d(TAG, "onSurfaceDestroyed same=${activeSurface === surfaceContainer.surface}")
-                if (activeSurface === surfaceContainer.surface) {
-                    releaseSurface()
-                }
-            }
-        }
-    }
-
     init {
         lifecycle.addObserver(this)
-        carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceCallback)
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 DispatcherRepository.state.collect { state ->
@@ -115,18 +56,55 @@ class RoadCastCarScreen(carContext: CarContext) : Screen(carContext), DefaultLif
 
     override fun onStart(owner: LifecycleOwner) {
         currentModel = CarHudUiModel.from(DispatcherRepository.state.value)
+        surfaceHost.setActiveClient(this)
         hudView?.invalidate()
     }
 
     override fun onResume(owner: LifecycleOwner) {
         currentModel = CarHudUiModel.from(DispatcherRepository.state.value)
+        surfaceHost.setActiveClient(this)
         hudView?.invalidate()
+    }
+
+    override fun onPause(owner: LifecycleOwner) {
+        surfaceHost.clearActiveClient(this)
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
         mainHandler.removeCallbacksAndMessages(null)
-        carContext.getCarService(AppManager::class.java).setSurfaceCallback(null)
-        releaseSurface()
+        surfaceHost.clearActiveClient(this)
+    }
+
+    override fun onAttachToSurface(
+        displayContext: Context,
+        container: FrameLayout,
+        visibleArea: Rect?,
+    ) {
+        this.visibleArea = visibleArea?.let { Rect(it) }
+        currentModel = CarHudUiModel.from(DispatcherRepository.state.value)
+        val view = CarHudView(displayContext).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        hudView = view
+        container.addView(view)
+        view.invalidate()
+    }
+
+    override fun onDetachFromSurface(container: FrameLayout) {
+        hudView?.let { container.removeView(it) }
+        hudView = null
+    }
+
+    override fun onVisibleAreaChanged(visibleArea: Rect) {
+        this.visibleArea = Rect(visibleArea)
+        hudView?.invalidate()
+    }
+
+    override fun onStableAreaChanged(stableArea: Rect) {
+        hudView?.invalidate()
     }
 
     override fun onGetTemplate(): Template {
@@ -143,73 +121,23 @@ class RoadCastCarScreen(carContext: CarContext) : Screen(carContext), DefaultLif
             }
             .build()
 
+        val webAction = Action.Builder()
+            .setTitle("Web")
+            .setOnClickListener {
+                screenManager.push(RoadCastWebScreen(carContext, surfaceHost))
+            }
+            .build()
+
         mainHandler.post { hudView?.invalidate() }
 
         return NavigationTemplate.Builder()
             .setActionStrip(
                 ActionStrip.Builder()
                     .addAction(connectAction)
+                    .addAction(webAction)
                     .build(),
             )
             .build()
-    }
-
-    private fun attachSurface(container: SurfaceContainer) {
-        val targetSurface = container.surface ?: return
-        if (!targetSurface.isValid || container.width <= 0 || container.height <= 0) return
-
-        releaseSurface()
-        activeSurface = targetSurface
-        visibleArea = null
-        currentModel = CarHudUiModel.from(DispatcherRepository.state.value)
-
-        val displayManager = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val dpi = container.dpi.coerceAtLeast(120)
-        val vd = displayManager.createVirtualDisplay(
-            "RoadCastCarHud",
-            container.width,
-            container.height,
-            dpi,
-            targetSurface,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-        )
-        virtualDisplay = vd
-
-        val view = CarHudView(carContext)
-        hudView = view
-
-        presentation = Presentation(carContext, vd.display).apply {
-            setContentView(view)
-            show()
-        }
-    }
-
-    private fun releaseSurface() {
-        try {
-            presentation?.dismiss()
-        } catch (e: Exception) {
-            Log.w(TAG, "presentation.dismiss failed", e)
-        }
-        presentation = null
-        hudView = null
-        try {
-            virtualDisplay?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "virtualDisplay.release failed", e)
-        }
-        virtualDisplay = null
-        activeSurface = null
-        visibleArea = null
-        previousVisibleArea = null
-        lastVisibleAreaChangeMs = 0L
-    }
-
-    private fun runOnMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
-        } else {
-            mainHandler.post(block)
-        }
     }
 
     private inner class CarHudView(context: Context) : View(context) {
@@ -217,10 +145,5 @@ class RoadCastCarScreen(carContext: CarContext) : Screen(carContext), DefaultLif
             super.onDraw(canvas)
             renderer.draw(canvas, visibleArea, currentModel)
         }
-    }
-
-    private companion object {
-        const val TAG = "RoadCastCar"
-        const val STALE_BOUNCE_WINDOW_MS = 120L
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
+import com.id6assistant.wazedispatcher.car.CarWebSettings
 import com.id6assistant.wazedispatcher.data.WazeModAidlClient
 import com.id6assistant.wazedispatcher.dispatch.Id6TcpDispatcher
 import com.id6assistant.wazedispatcher.dispatch.PacketLogEntry
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DispatcherRepository.setCarWebUrl(CarWebSettings.loadUrl(this))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -57,9 +59,12 @@ class MainActivity : ComponentActivity() {
                             Id6DispatchService.startOrReload(this)
                         }
                     },
-                    onUpdateTarget = { host, port ->
+                    onUpdateSettings = { host, port, webUrl ->
+                        val targetChanged = host != state.targetHost || port != state.targetPort
                         DispatcherRepository.setTarget(host, port)
-                        if (state.running) {
+                        val savedUrl = CarWebSettings.saveUrl(this, webUrl)
+                        DispatcherRepository.setCarWebUrl(savedUrl)
+                        if (state.running && targetChanged) {
                             Id6DispatchService.startOrReload(this)
                         }
                     },
